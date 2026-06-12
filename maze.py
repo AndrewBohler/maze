@@ -844,11 +844,12 @@ def pygame_display(
     ], dtype=np.uint8)
 
     status_bar_h = 20
+    margin = 10  # gap between maze edge and window edge
 
-    tile_size = max(1.0, min(
-        window_size[0] / maze.shape[0],
-        (window_size[1] - status_bar_h) / maze.shape[1],
-    ))
+    tile_size = min(
+        (window_size[0] - 2 * margin) / maze.shape[0],
+        (window_size[1] - status_bar_h - 2 * margin) / maze.shape[1],
+    )
     display_w = round(tile_size * maze.shape[0])
     display_h = round(tile_size * maze.shape[1])
 
@@ -896,7 +897,8 @@ def pygame_display(
     def _draw_tiles():
         rgb = palette[maze]  # shape (W, H, 3)
         src = pygame.surfarray.make_surface(rgb)
-        scaled = pygame.transform.smoothscale(src, (display_w, display_h))
+        scale_fn = pygame.transform.smoothscale if tile_size < 1 else pygame.transform.scale
+        scaled = scale_fn(src, (display_w, display_h))
         maze_surface.blit(scaled, (0, 0))
 
     def _draw_path(lines_per_color=10):
@@ -930,7 +932,8 @@ def pygame_display(
                 native, next(color_gen), False, points[i:], 1
             )
 
-        scaled = pygame.transform.smoothscale(native, (display_w, display_h))
+        scale_fn = pygame.transform.smoothscale if tile_size < 1 else pygame.transform.scale
+        scaled = scale_fn(native, (display_w, display_h))
         path_surface.blit(scaled, (0, 0))
 
     def _draw_info():
@@ -956,10 +959,10 @@ def pygame_display(
                 state[0] = False
             elif event.type == pygame.VIDEORESIZE:
                 window_size = (event.w, event.h)
-                tile_size = max(1.0, min(
-                    window_size[0] / maze.shape[0],
-                    (window_size[1] - status_bar_h) / maze.shape[1],
-                ))
+                tile_size = min(
+                    (window_size[0] - 2 * margin) / maze.shape[0],
+                    (window_size[1] - status_bar_h - 2 * margin) / maze.shape[1],
+                )
                 display_w = round(tile_size * maze.shape[0])
                 display_h = round(tile_size * maze.shape[1])
                 status_bar_size = (window_size[0], status_bar_h)
