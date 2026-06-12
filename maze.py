@@ -1,12 +1,39 @@
 import copy
+from dataclasses import dataclass
 import math
 from multiprocessing import Process
 from multiprocessing.managers import SharedMemoryManager
 import numpy as np
 import random
 import sys
+import threading
 from typing import *
 import time
+
+
+class DisplayClosed(Exception):
+    """Raised when the pygame display window is closed by the user."""
+
+
+_display_closed = threading.Event()
+
+
+def _watch_display_close(state):
+    """Poll the shared display_state flag; set the event when cleared."""
+    while state[0]:
+        time.sleep(0.05)
+    _display_closed.set()
+
+
+def _raise_if_closed():
+    if _display_closed.is_set():
+        raise DisplayClosed
+
+
+def _sleep(secs):
+    """Sleep that raises DisplayClosed if the window closes mid-sleep."""
+    if _display_closed.wait(secs):
+        raise DisplayClosed
 
 
 # Print iterations progress
@@ -365,13 +392,29 @@ class Maze:
             print("  " + line.join(row))
 
 
+@dataclass
+class PathFinderConfig:
+    progress_style: Literal["bar", "pygame", "path", "node_count"] = "bar"
+    interval: float = 1
+    interval_type: Literal["time", "step_count"] = "time"
+    patience: float = 0
+    step_delay: float = 0
+
+
 class PathFinder:
-    def __init__(self, maze: Maze = None, memory_manager: SharedMemoryManager = None):
+    def __init__(
+        self,
+        maze: Maze | None = None,
+        memory_manager: SharedMemoryManager | None = None,
+        *,
+        config: PathFinderConfig,
+    ):
         self._maze = maze
         self.display = None
         self.memory_manager = memory_manager
         self.pos = [0, 0]
         self._data = {}
+        self._config = config
 
         if self.memory_manager is None:
             self.memory_manager = SharedMemoryManager()
@@ -397,12 +440,18 @@ class PathFinder:
             daemon=True,
         )
         self.display.start()
+        _display_closed.clear()
+        threading.Thread(
+            target=_watch_display_close,
+            args=(self._data["display_state"],),
+            daemon=True,
+        ).start()
 
-    def solve(self, *args, **kwargs):
+    def solve(self):
         start_time = time.time()
         time.sleep(0.000001)  # prevent division by zero error
 
-        def _setup_solve_data(**kwargs):
+        def _setup_solve_data():
 
             self._data["node_depth"] = 0
             self._data["total_nodes"] = sum([len(x) for x in self._data["nodes"]])
@@ -445,20 +494,13 @@ class PathFinder:
             self._data["maze"][:] = self._maze.tiles[:]
             self._data["path"].fill(0)
 
-            self._config = {
-                "progress_style": kwargs.get("progress_style", "bar"),
-                "interval": kwargs.get("interval", 1),
-                "interval_type": kwargs.get("interval_type", "time"),
-                "patience": kwargs.get("patience", 0),
-            }
-
-            if not self.display and self._config["progress_style"] == "pygame":
-                self.start_pygame_display()
-
-            elif not self.display.is_alive():
-                del self.display
-                self.start_pygame_display()
-                time.sleep(2)
+            if self._config.progress_style == "pygame":
+                if not self.display:
+                    self.start_pygame_display()
+                elif not self.display.is_alive():
+                    del self.display
+                    self.start_pygame_display()
+                    _sleep(2)
 
         def _validate_maze(self) -> bool:
             if not isinstance(self._maze, Maze):
@@ -514,18 +556,18 @@ class PathFinder:
                     "bar": _bar,
                     "path": _path,
                     "pygame": _pygame,
-                }.get(self._config["progress_style"])()
+                }.get(self._config.progress_style)()
 
-            if self._config["interval_type"] == "time":
+            if self._config.interval_type == "time":
                 if (
                     time.time() - self._data.get("progress_timer", start_time)
-                    > self._config["interval"]
+                    > self._config.interval
                 ):
                     _show_progress(self)
                     self._data["progress_timer"] = time.time()
 
-            elif self._config["interval_type"] == "step_count":
-                if self._data["step_count"] % self._config["interval"] == 0:
+            elif self._config.interval_type == "step_count":
+                if self._data["step_count"] % self._config.interval == 0:
                     _show_progress(self)
 
         def _traverse(self, coords: tuple, path: set) -> bool:
@@ -536,9 +578,12 @@ class PathFinder:
             path.add(coords)
 
             _update_progress(self)
+            _raise_if_closed()
+            if self._config.step_delay:
+                _sleep(self._config.step_delay)
             if (
-                self._config["patience"]
-                and time.time() - start_time > self._config["patience"]
+                self._config.patience
+                and time.time() - start_time > self._config.patience
             ):
                 raise TimeoutError
 
@@ -566,7 +611,7 @@ class PathFinder:
             return False
 
         # start pathing the maze
-        _setup_solve_data(**kwargs)
+        _setup_solve_data()
         path = set()
 
         self._data["path"][0] = self._maze.start  # first point in path
@@ -595,6 +640,7 @@ class PathFinder:
         i = 0
         map_size = self._maze.x * self._maze.y
         for x in range(self._maze.x):
+            _raise_if_closed()
             for y in range(self._maze.y):
                 i += 1
                 if self._is_node((x, y)):
@@ -605,6 +651,7 @@ class PathFinder:
 
         numer_of_nodes = len(self._data["nodes"])
         for i, node in enumerate(self._data["nodes"].keys()):
+            _raise_if_closed()
             self._connect_nodes(node)
             printProgressBar(
                 i,
@@ -789,24 +836,43 @@ def pygame_display(
     maze = np.array(maze_raw)
     path = np.array(path_raw)
 
-    color = {
-        0: (75, 75, 75),  # floor
-        1: (200, 200, 200),  # wall
-        2: (255, 255, 0),  # error?
-        3: (150, 250, 150),  # path?
-    }
+    palette = np.array([
+        [75, 75, 75],     # 0 floor
+        [200, 200, 200],  # 1 wall
+        [255, 255, 0],    # 2 error
+        [150, 250, 150],  # 3 path
+    ], dtype=np.uint8)
 
-    status_bar_size = (window_size[0], 20)
-    maze_surface_size = (window_size[0], window_size[1] - 20)
+    status_bar_h = 20
+    margin = 10  # gap between maze edge and window edge
+
+    def _fit_tile_size(win_w, win_h):
+        fit = min(
+            (win_w - 2 * margin) / maze.shape[0],
+            (win_h - status_bar_h - 2 * margin) / maze.shape[1],
+        )
+        # snap to integer when upscaling so every wall is the same pixel width
+        return float(int(fit)) if fit >= 1 else fit
+
+    tile_size = _fit_tile_size(*window_size)
+    display_w = round(tile_size * maze.shape[0])
+    display_h = round(tile_size * maze.shape[1])
+
+    # grow window to fit if tiles forced >= 1 exceed the requested size
+    window_size = (
+        max(window_size[0], display_w),
+        max(window_size[1], display_h + status_bar_h),
+    )
+    status_bar_size = (window_size[0], status_bar_h)
+    maze_surface_size = (window_size[0], window_size[1] - status_bar_h)
+    pad_x = (maze_surface_size[0] - display_w) // 2
+    pad_y = (maze_surface_size[1] - display_h) // 2
 
     clock = pygame.time.Clock()
-    screen = pygame.display.set_mode(window_size)
+    screen = pygame.display.set_mode(window_size, pygame.RESIZABLE)
     info_surface = pygame.Surface(status_bar_size)
-    maze_surface = pygame.Surface(maze_surface_size)
-    path_surface = pygame.Surface(maze_surface_size, flags=SRCALPHA)
-    tile_size = int(min(maze_surface_size) / min(maze.shape))
-    pad_x = (maze_surface_size[0] - tile_size * maze.shape[0]) // 2
-    pad_y = (maze_surface_size[1] - tile_size * maze.shape[1]) // 2
+    maze_surface = pygame.Surface((display_w, display_h))
+    path_surface = pygame.Surface((display_w, display_h), flags=SRCALPHA)
 
     def rotate_color(rate) -> tuple:
         i = 0
@@ -834,45 +900,46 @@ def pygame_display(
         path[:] = path_raw[:]
 
     def _draw_tiles():
-        for x in range(maze.shape[0]):
-            for y in range(maze.shape[1]):
-                pygame.draw.rect(
-                    maze_surface,
-                    color[maze[x, y]],
-                    [x * tile_size, y * tile_size, tile_size, tile_size],
-                )
+        rgb = palette[maze]  # shape (W, H, 3)
+        src = pygame.surfarray.make_surface(rgb)
+        scale_fn = pygame.transform.smoothscale if tile_size < 1 else pygame.transform.scale
+        scaled = scale_fn(src, (display_w, display_h))
+        maze_surface.blit(scaled, (0, 0))
 
     def _draw_path(lines_per_color=10):
-        pad = tile_size / 2
-        pad -= pad % 2  # fixes alignment for even/odd pixel padding
         points = tuple(
-            (x * tile_size + pad, y * tile_size + pad)
+            (x + 0.5, y + 0.5)
             for x, y, in iter(lambda p=iter(path): tuple(next(p)), (0, 0))
         )
         path_surface.fill((0, 0, 0, 0))
-        color_gen = rotate_color(0.02)
-        # current_color = next(color_gen)
         n_points = len(points)
-        if len(points) < 2:
+        if n_points < 2:
             return
 
+        native = pygame.Surface(maze.shape, flags=SRCALPHA)
+        native.fill((0, 0, 0, 0))
+        color_gen = rotate_color(0.02)
         n_colors = n_points // lines_per_color
 
         for c in range(n_colors):
             i = c * lines_per_color
             pygame.draw.lines(
-                path_surface,
+                native,
                 next(color_gen),
                 False,
                 points[i : i + lines_per_color + 1],
-                tile_size,
+                1,
             )
 
         if n_points % lines_per_color > 1:
             i = n_colors * lines_per_color
             pygame.draw.lines(
-                path_surface, next(color_gen), False, points[i:], tile_size
+                native, next(color_gen), False, points[i:], 1
             )
+
+        scale_fn = pygame.transform.smoothscale if tile_size < 1 else pygame.transform.scale
+        scaled = scale_fn(native, (display_w, display_h))
+        path_surface.blit(scaled, (0, 0))
 
     def _draw_info():
         info = get_state()
@@ -888,9 +955,27 @@ def pygame_display(
         info_surface.blit(f_surf, (0, 0))
 
     def _handle_events():
+        nonlocal tile_size, display_w, display_h, pad_x, pad_y
+        nonlocal window_size, maze_surface_size, status_bar_size
+        nonlocal maze_surface, path_surface, info_surface
+
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
                 state[0] = False
+            elif event.type == pygame.VIDEORESIZE:
+                window_size = (event.w, event.h)
+                tile_size = _fit_tile_size(*window_size)
+                display_w = round(tile_size * maze.shape[0])
+                display_h = round(tile_size * maze.shape[1])
+                status_bar_size = (window_size[0], status_bar_h)
+                maze_surface_size = (window_size[0], window_size[1] - status_bar_h)
+                pad_x = (maze_surface_size[0] - display_w) // 2
+                pad_y = (maze_surface_size[1] - display_h) // 2
+                info_surface = pygame.Surface(status_bar_size)
+                maze_surface = pygame.Surface((display_w, display_h))
+                path_surface = pygame.Surface((display_w, display_h), flags=SRCALPHA)
+                screen.fill((0, 0, 0))
+                _draw_tiles()
 
     pygame.init()
     screen.fill((0, 0, 0))
@@ -916,29 +1001,63 @@ def pygame_display(
     pygame.quit()
 
 
-if __name__ == "__main__":
+@dataclass
+class Args:
+    size: int = 10
+    genstyle: Literal["default", "depth_first_search", "random tiles", "random walls"] = "depth_first_search"
+    progress: Literal["bar", "path", "node_count", "pygame"] = "path"
+    iterations: int = 1
+    delay: float = 0.0
 
-    while True:
 
-        test_maze = Maze(10, 10)
-        test_maze.display()
+def main(args: Args):
+    guy = None
+    i = 0
+    try:
+        while args.iterations == 0 or i < args.iterations:
+            i += 1
 
-        time.sleep(2)
+            use_terminal = args.progress != "pygame"
 
-        guy = PathFinder(test_maze)
-        print("\n\ncreating nodes...")
-        guy.create_nodes()
-        guy.display_nodes()
+            test_maze = Maze(args.size, args.size, genstyle=args.genstyle)
+            if use_terminal:
+                test_maze.display()
 
-        time.sleep(2)
+            _sleep(2)
 
-        print("\n\nFinding path...")
-        guy.solve(progress_style="path", interval_type="time", interval=1)
-        guy.show_path()
+            if guy is None:
+                guy = PathFinder(
+                    test_maze,
+                    config=PathFinderConfig(
+                        progress_style=args.progress,
+                        interval_type="time",
+                        interval=1,
+                        step_delay=args.delay,
+                    ),
+                )
+            else:
+                guy.assign_maze(test_maze)
 
-        print(
-            f'[results] Steps: {guy._data["step_count"]}',
-            f'Elapse Time: {guy._data["solve_time"]}',
-        )
+            guy.create_nodes()
+            if use_terminal:
+                guy.display_nodes()
 
-        time.sleep(5)
+            _sleep(2)
+
+            print("\n\nFinding path...")
+            guy.solve()
+            if use_terminal:
+                guy.show_path()
+
+            print(
+                f'[results] Steps: {guy._data["step_count"]}',
+                f'Elapse Time: {guy._data["solve_time"]}',
+            )
+
+            _sleep(5)
+    except DisplayClosed:
+        print("\n[exit] pygame window closed")
+    finally:
+        if guy is not None and guy.display is not None:
+            guy._data["display_state"][0] = 0
+            guy.display.join(timeout=2)
