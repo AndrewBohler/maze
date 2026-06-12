@@ -1,4 +1,5 @@
 import copy
+from dataclasses import dataclass
 import math
 from multiprocessing import Process
 from multiprocessing.managers import SharedMemoryManager
@@ -391,13 +392,28 @@ class Maze:
             print("  " + line.join(row))
 
 
+@dataclass
+class PathFinderConfig:
+    progress_style: Literal["bar", "pygame", "path", "node_count"] = "bar"
+    interval: float = 1
+    interval_type: Literal["time", "step_count"] = "time"
+    patience: float = 0
+
+
 class PathFinder:
-    def __init__(self, maze: Maze = None, memory_manager: SharedMemoryManager = None):
+    def __init__(
+        self,
+        maze: Maze | None = None,
+        memory_manager: SharedMemoryManager | None = None,
+        *,
+        config: PathFinderConfig,
+    ):
         self._maze = maze
         self.display = None
         self.memory_manager = memory_manager
         self.pos = [0, 0]
         self._data = {}
+        self._config = config
 
         if self.memory_manager is None:
             self.memory_manager = SharedMemoryManager()
@@ -430,11 +446,11 @@ class PathFinder:
             daemon=True,
         ).start()
 
-    def solve(self, *args, **kwargs):
+    def solve(self):
         start_time = time.time()
         time.sleep(0.000001)  # prevent division by zero error
 
-        def _setup_solve_data(**kwargs):
+        def _setup_solve_data():
 
             self._data["node_depth"] = 0
             self._data["total_nodes"] = sum([len(x) for x in self._data["nodes"]])
@@ -477,14 +493,7 @@ class PathFinder:
             self._data["maze"][:] = self._maze.tiles[:]
             self._data["path"].fill(0)
 
-            self._config = {
-                "progress_style": kwargs.get("progress_style", "bar"),
-                "interval": kwargs.get("interval", 1),
-                "interval_type": kwargs.get("interval_type", "time"),
-                "patience": kwargs.get("patience", 0),
-            }
-
-            if self._config["progress_style"] == "pygame":
+            if self._config.progress_style == "pygame":
                 if not self.display:
                     self.start_pygame_display()
                 elif not self.display.is_alive():
@@ -546,18 +555,18 @@ class PathFinder:
                     "bar": _bar,
                     "path": _path,
                     "pygame": _pygame,
-                }.get(self._config["progress_style"])()
+                }.get(self._config.progress_style)()
 
-            if self._config["interval_type"] == "time":
+            if self._config.interval_type == "time":
                 if (
                     time.time() - self._data.get("progress_timer", start_time)
-                    > self._config["interval"]
+                    > self._config.interval
                 ):
                     _show_progress(self)
                     self._data["progress_timer"] = time.time()
 
-            elif self._config["interval_type"] == "step_count":
-                if self._data["step_count"] % self._config["interval"] == 0:
+            elif self._config.interval_type == "step_count":
+                if self._data["step_count"] % self._config.interval == 0:
                     _show_progress(self)
 
         def _traverse(self, coords: tuple, path: set) -> bool:
@@ -570,8 +579,8 @@ class PathFinder:
             _update_progress(self)
             _raise_if_closed()
             if (
-                self._config["patience"]
-                and time.time() - start_time > self._config["patience"]
+                self._config.patience
+                and time.time() - start_time > self._config.patience
             ):
                 raise TimeoutError
 
@@ -599,7 +608,7 @@ class PathFinder:
             return False
 
         # start pathing the maze
-        _setup_solve_data(**kwargs)
+        _setup_solve_data()
         path = set()
 
         self._data["path"][0] = self._maze.start  # first point in path
@@ -976,11 +985,17 @@ def main(args):
             _sleep(2)
 
             if guy is None:
-                guy = PathFinder(test_maze)
+                guy = PathFinder(
+                    test_maze,
+                    config=PathFinderConfig(
+                        progress_style=args.progress,
+                        interval_type="time",
+                        interval=1,
+                    ),
+                )
             else:
                 guy.assign_maze(test_maze)
 
-            print("\n\ncreating nodes...")
             guy.create_nodes()
             if use_terminal:
                 guy.display_nodes()
@@ -988,7 +1003,7 @@ def main(args):
             _sleep(2)
 
             print("\n\nFinding path...")
-            guy.solve(progress_style=args.progress, interval_type="time", interval=1)
+            guy.solve()
             if use_terminal:
                 guy.show_path()
 
