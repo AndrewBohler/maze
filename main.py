@@ -23,4 +23,6 @@ def parse_args():
 
 
 if __name__ == "__main__":
-    maze.main(parse_args())
+    namespace = parse_args()
+    args = maze.Args(**vars(namespace))
+    maze.main(args)

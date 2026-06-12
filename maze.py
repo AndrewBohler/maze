@@ -972,7 +972,16 @@ def pygame_display(
     pygame.quit()
 
 
-def main(args):
+@dataclass
+class Args:
+    size: int = 10
+    genstyle: Literal["default", "depth_first_search", "random tiles", "random walls"] = "depth_first_search"
+    progress: Literal["bar", "path", "node_count", "pygame"] = "path"
+    iterations: int = 1
+    delay: float = 0.0
+
+
+def main(args: Args):
     guy = None
     i = 0
     try:
