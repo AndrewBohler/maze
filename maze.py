@@ -452,13 +452,13 @@ class PathFinder:
                 "patience": kwargs.get("patience", 0),
             }
 
-            if not self.display and self._config["progress_style"] == "pygame":
-                self.start_pygame_display()
-
-            elif not self.display.is_alive():
-                del self.display
-                self.start_pygame_display()
-                time.sleep(2)
+            if self._config["progress_style"] == "pygame":
+                if not self.display:
+                    self.start_pygame_display()
+                elif not self.display.is_alive():
+                    del self.display
+                    self.start_pygame_display()
+                    time.sleep(2)
 
         def _validate_maze(self) -> bool:
             if not isinstance(self._maze, Maze):
