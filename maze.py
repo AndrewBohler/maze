@@ -958,8 +958,11 @@ def main(args):
         while args.iterations == 0 or i < args.iterations:
             i += 1
 
+            use_terminal = args.progress != "pygame"
+
             test_maze = Maze(args.size, args.size, genstyle=args.genstyle)
-            test_maze.display()
+            if use_terminal:
+                test_maze.display()
 
             _sleep(2)
 
@@ -970,13 +973,15 @@ def main(args):
 
             print("\n\ncreating nodes...")
             guy.create_nodes()
-            guy.display_nodes()
+            if use_terminal:
+                guy.display_nodes()
 
             _sleep(2)
 
             print("\n\nFinding path...")
             guy.solve(progress_style=args.progress, interval_type="time", interval=1)
-            guy.show_path()
+            if use_terminal:
+                guy.show_path()
 
             print(
                 f'[results] Steps: {guy._data["step_count"]}',
