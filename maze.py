@@ -916,11 +916,12 @@ def pygame_display(
     pygame.quit()
 
 
-if __name__ == "__main__":
+def main(args):
+    i = 0
+    while args.iterations == 0 or i < args.iterations:
+        i += 1
 
-    while True:
-
-        test_maze = Maze(10, 10)
+        test_maze = Maze(args.size, args.size, genstyle=args.genstyle)
         test_maze.display()
 
         time.sleep(2)
@@ -933,7 +934,7 @@ if __name__ == "__main__":
         time.sleep(2)
 
         print("\n\nFinding path...")
-        guy.solve(progress_style="path", interval_type="time", interval=1)
+        guy.solve(progress_style=args.progress, interval_type="time", interval=1)
         guy.show_path()
 
         print(
