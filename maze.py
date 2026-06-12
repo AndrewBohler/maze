@@ -845,12 +845,12 @@ def pygame_display(
 
     status_bar_h = 20
 
-    tile_size = max(1, int(min(
+    tile_size = max(1.0, min(
         window_size[0] / maze.shape[0],
         (window_size[1] - status_bar_h) / maze.shape[1],
-    )))
-    display_w = tile_size * maze.shape[0]
-    display_h = tile_size * maze.shape[1]
+    ))
+    display_w = round(tile_size * maze.shape[0])
+    display_h = round(tile_size * maze.shape[1])
 
     # grow window to fit if tiles forced >= 1 exceed the requested size
     window_size = (
@@ -863,7 +863,7 @@ def pygame_display(
     pad_y = (maze_surface_size[1] - display_h) // 2
 
     clock = pygame.time.Clock()
-    screen = pygame.display.set_mode(window_size)
+    screen = pygame.display.set_mode(window_size, pygame.RESIZABLE)
     info_surface = pygame.Surface(status_bar_size)
     maze_surface = pygame.Surface((display_w, display_h))
     path_surface = pygame.Surface((display_w, display_h), flags=SRCALPHA)
@@ -896,39 +896,42 @@ def pygame_display(
     def _draw_tiles():
         rgb = palette[maze]  # shape (W, H, 3)
         src = pygame.surfarray.make_surface(rgb)
-        scaled = pygame.transform.scale(src, (display_w, display_h))
+        scaled = pygame.transform.smoothscale(src, (display_w, display_h))
         maze_surface.blit(scaled, (0, 0))
 
     def _draw_path(lines_per_color=10):
-        pad = tile_size / 2
         points = tuple(
-            (x * tile_size + pad, y * tile_size + pad)
+            (x + 0.5, y + 0.5)
             for x, y, in iter(lambda p=iter(path): tuple(next(p)), (0, 0))
         )
         path_surface.fill((0, 0, 0, 0))
-        color_gen = rotate_color(0.02)
         n_points = len(points)
         if n_points < 2:
             return
 
-        width = max(1, int(tile_size))
+        native = pygame.Surface(maze.shape, flags=SRCALPHA)
+        native.fill((0, 0, 0, 0))
+        color_gen = rotate_color(0.02)
         n_colors = n_points // lines_per_color
 
         for c in range(n_colors):
             i = c * lines_per_color
             pygame.draw.lines(
-                path_surface,
+                native,
                 next(color_gen),
                 False,
                 points[i : i + lines_per_color + 1],
-                width,
+                1,
             )
 
         if n_points % lines_per_color > 1:
             i = n_colors * lines_per_color
             pygame.draw.lines(
-                path_surface, next(color_gen), False, points[i:], width
+                native, next(color_gen), False, points[i:], 1
             )
+
+        scaled = pygame.transform.smoothscale(native, (display_w, display_h))
+        path_surface.blit(scaled, (0, 0))
 
     def _draw_info():
         info = get_state()
@@ -944,9 +947,30 @@ def pygame_display(
         info_surface.blit(f_surf, (0, 0))
 
     def _handle_events():
+        nonlocal tile_size, display_w, display_h, pad_x, pad_y
+        nonlocal window_size, maze_surface_size, status_bar_size
+        nonlocal maze_surface, path_surface, info_surface
+
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
                 state[0] = False
+            elif event.type == pygame.VIDEORESIZE:
+                window_size = (event.w, event.h)
+                tile_size = max(1.0, min(
+                    window_size[0] / maze.shape[0],
+                    (window_size[1] - status_bar_h) / maze.shape[1],
+                ))
+                display_w = round(tile_size * maze.shape[0])
+                display_h = round(tile_size * maze.shape[1])
+                status_bar_size = (window_size[0], status_bar_h)
+                maze_surface_size = (window_size[0], window_size[1] - status_bar_h)
+                pad_x = (maze_surface_size[0] - display_w) // 2
+                pad_y = (maze_surface_size[1] - display_h) // 2
+                info_surface = pygame.Surface(status_bar_size)
+                maze_surface = pygame.Surface((display_w, display_h))
+                path_surface = pygame.Surface((display_w, display_h), flags=SRCALPHA)
+                screen.fill((0, 0, 0))
+                _draw_tiles()
 
     pygame.init()
     screen.fill((0, 0, 0))
