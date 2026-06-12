@@ -917,6 +917,7 @@ def pygame_display(
 
 
 def main(args):
+    guy = None
     i = 0
     while args.iterations == 0 or i < args.iterations:
         i += 1
@@ -926,7 +927,11 @@ def main(args):
 
         time.sleep(2)
 
-        guy = PathFinder(test_maze)
+        if guy is None:
+            guy = PathFinder(test_maze)
+        else:
+            guy.assign_maze(test_maze)
+
         print("\n\ncreating nodes...")
         guy.create_nodes()
         guy.display_nodes()
@@ -943,3 +948,7 @@ def main(args):
         )
 
         time.sleep(5)
+
+    if guy is not None and guy.display is not None:
+        guy._data["display_state"][0] = 0
+        guy.display.join(timeout=2)
