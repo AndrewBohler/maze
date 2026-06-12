@@ -846,10 +846,15 @@ def pygame_display(
     status_bar_h = 20
     margin = 10  # gap between maze edge and window edge
 
-    tile_size = min(
-        (window_size[0] - 2 * margin) / maze.shape[0],
-        (window_size[1] - status_bar_h - 2 * margin) / maze.shape[1],
-    )
+    def _fit_tile_size(win_w, win_h):
+        fit = min(
+            (win_w - 2 * margin) / maze.shape[0],
+            (win_h - status_bar_h - 2 * margin) / maze.shape[1],
+        )
+        # snap to integer when upscaling so every wall is the same pixel width
+        return float(int(fit)) if fit >= 1 else fit
+
+    tile_size = _fit_tile_size(*window_size)
     display_w = round(tile_size * maze.shape[0])
     display_h = round(tile_size * maze.shape[1])
 
@@ -959,10 +964,7 @@ def pygame_display(
                 state[0] = False
             elif event.type == pygame.VIDEORESIZE:
                 window_size = (event.w, event.h)
-                tile_size = min(
-                    (window_size[0] - 2 * margin) / maze.shape[0],
-                    (window_size[1] - status_bar_h - 2 * margin) / maze.shape[1],
-                )
+                tile_size = _fit_tile_size(*window_size)
                 display_w = round(tile_size * maze.shape[0])
                 display_h = round(tile_size * maze.shape[1])
                 status_bar_size = (window_size[0], status_bar_h)
