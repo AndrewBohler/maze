@@ -5,8 +5,34 @@ from multiprocessing.managers import SharedMemoryManager
 import numpy as np
 import random
 import sys
+import threading
 from typing import *
 import time
+
+
+class DisplayClosed(Exception):
+    """Raised when the pygame display window is closed by the user."""
+
+
+_display_closed = threading.Event()
+
+
+def _watch_display_close(state):
+    """Poll the shared display_state flag; set the event when cleared."""
+    while state[0]:
+        time.sleep(0.05)
+    _display_closed.set()
+
+
+def _raise_if_closed():
+    if _display_closed.is_set():
+        raise DisplayClosed
+
+
+def _sleep(secs):
+    """Sleep that raises DisplayClosed if the window closes mid-sleep."""
+    if _display_closed.wait(secs):
+        raise DisplayClosed
 
 
 # Print iterations progress
@@ -397,6 +423,12 @@ class PathFinder:
             daemon=True,
         )
         self.display.start()
+        _display_closed.clear()
+        threading.Thread(
+            target=_watch_display_close,
+            args=(self._data["display_state"],),
+            daemon=True,
+        ).start()
 
     def solve(self, *args, **kwargs):
         start_time = time.time()
@@ -458,7 +490,7 @@ class PathFinder:
                 elif not self.display.is_alive():
                     del self.display
                     self.start_pygame_display()
-                    time.sleep(2)
+                    _sleep(2)
 
         def _validate_maze(self) -> bool:
             if not isinstance(self._maze, Maze):
@@ -536,6 +568,7 @@ class PathFinder:
             path.add(coords)
 
             _update_progress(self)
+            _raise_if_closed()
             if (
                 self._config["patience"]
                 and time.time() - start_time > self._config["patience"]
@@ -595,6 +628,7 @@ class PathFinder:
         i = 0
         map_size = self._maze.x * self._maze.y
         for x in range(self._maze.x):
+            _raise_if_closed()
             for y in range(self._maze.y):
                 i += 1
                 if self._is_node((x, y)):
@@ -605,6 +639,7 @@ class PathFinder:
 
         numer_of_nodes = len(self._data["nodes"])
         for i, node in enumerate(self._data["nodes"].keys()):
+            _raise_if_closed()
             self._connect_nodes(node)
             printProgressBar(
                 i,
@@ -919,36 +954,39 @@ def pygame_display(
 def main(args):
     guy = None
     i = 0
-    while args.iterations == 0 or i < args.iterations:
-        i += 1
+    try:
+        while args.iterations == 0 or i < args.iterations:
+            i += 1
 
-        test_maze = Maze(args.size, args.size, genstyle=args.genstyle)
-        test_maze.display()
+            test_maze = Maze(args.size, args.size, genstyle=args.genstyle)
+            test_maze.display()
 
-        time.sleep(2)
+            _sleep(2)
 
-        if guy is None:
-            guy = PathFinder(test_maze)
-        else:
-            guy.assign_maze(test_maze)
+            if guy is None:
+                guy = PathFinder(test_maze)
+            else:
+                guy.assign_maze(test_maze)
 
-        print("\n\ncreating nodes...")
-        guy.create_nodes()
-        guy.display_nodes()
+            print("\n\ncreating nodes...")
+            guy.create_nodes()
+            guy.display_nodes()
 
-        time.sleep(2)
+            _sleep(2)
 
-        print("\n\nFinding path...")
-        guy.solve(progress_style=args.progress, interval_type="time", interval=1)
-        guy.show_path()
+            print("\n\nFinding path...")
+            guy.solve(progress_style=args.progress, interval_type="time", interval=1)
+            guy.show_path()
 
-        print(
-            f'[results] Steps: {guy._data["step_count"]}',
-            f'Elapse Time: {guy._data["solve_time"]}',
-        )
+            print(
+                f'[results] Steps: {guy._data["step_count"]}',
+                f'Elapse Time: {guy._data["solve_time"]}',
+            )
 
-        time.sleep(5)
-
-    if guy is not None and guy.display is not None:
-        guy._data["display_state"][0] = 0
-        guy.display.join(timeout=2)
+            _sleep(5)
+    except DisplayClosed:
+        print("\n[exit] pygame window closed")
+    finally:
+        if guy is not None and guy.display is not None:
+            guy._data["display_state"][0] = 0
+            guy.display.join(timeout=2)
