@@ -398,6 +398,7 @@ class PathFinderConfig:
     interval: float = 1
     interval_type: Literal["time", "step_count"] = "time"
     patience: float = 0
+    step_delay: float = 0
 
 
 class PathFinder:
@@ -578,6 +579,8 @@ class PathFinder:
 
             _update_progress(self)
             _raise_if_closed()
+            if self._config.step_delay:
+                _sleep(self._config.step_delay)
             if (
                 self._config.patience
                 and time.time() - start_time > self._config.patience
@@ -991,6 +994,7 @@ def main(args):
                         progress_style=args.progress,
                         interval_type="time",
                         interval=1,
+                        step_delay=args.delay,
                     ),
                 )
             else:

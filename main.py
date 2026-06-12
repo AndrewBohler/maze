@@ -17,6 +17,8 @@ def parse_args():
                    help="solver progress display")
     p.add_argument("-n", "--iterations", type=int, default=1,
                    help="how many mazes to run; 0 = infinite")
+    p.add_argument("-d", "--delay", type=float, default=0.0,
+                   help="seconds to sleep per solver step (default 0 = max speed)")
     return p.parse_args()
 
 
