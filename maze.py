@@ -824,24 +824,37 @@ def pygame_display(
     maze = np.array(maze_raw)
     path = np.array(path_raw)
 
-    color = {
-        0: (75, 75, 75),  # floor
-        1: (200, 200, 200),  # wall
-        2: (255, 255, 0),  # error?
-        3: (150, 250, 150),  # path?
-    }
+    palette = np.array([
+        [75, 75, 75],     # 0 floor
+        [200, 200, 200],  # 1 wall
+        [255, 255, 0],    # 2 error
+        [150, 250, 150],  # 3 path
+    ], dtype=np.uint8)
 
-    status_bar_size = (window_size[0], 20)
-    maze_surface_size = (window_size[0], window_size[1] - 20)
+    status_bar_h = 20
+
+    tile_size = max(1, int(min(
+        window_size[0] / maze.shape[0],
+        (window_size[1] - status_bar_h) / maze.shape[1],
+    )))
+    display_w = tile_size * maze.shape[0]
+    display_h = tile_size * maze.shape[1]
+
+    # grow window to fit if tiles forced >= 1 exceed the requested size
+    window_size = (
+        max(window_size[0], display_w),
+        max(window_size[1], display_h + status_bar_h),
+    )
+    status_bar_size = (window_size[0], status_bar_h)
+    maze_surface_size = (window_size[0], window_size[1] - status_bar_h)
+    pad_x = (maze_surface_size[0] - display_w) // 2
+    pad_y = (maze_surface_size[1] - display_h) // 2
 
     clock = pygame.time.Clock()
     screen = pygame.display.set_mode(window_size)
     info_surface = pygame.Surface(status_bar_size)
-    maze_surface = pygame.Surface(maze_surface_size)
-    path_surface = pygame.Surface(maze_surface_size, flags=SRCALPHA)
-    tile_size = int(min(maze_surface_size) / min(maze.shape))
-    pad_x = (maze_surface_size[0] - tile_size * maze.shape[0]) // 2
-    pad_y = (maze_surface_size[1] - tile_size * maze.shape[1]) // 2
+    maze_surface = pygame.Surface((display_w, display_h))
+    path_surface = pygame.Surface((display_w, display_h), flags=SRCALPHA)
 
     def rotate_color(rate) -> tuple:
         i = 0
@@ -869,28 +882,24 @@ def pygame_display(
         path[:] = path_raw[:]
 
     def _draw_tiles():
-        for x in range(maze.shape[0]):
-            for y in range(maze.shape[1]):
-                pygame.draw.rect(
-                    maze_surface,
-                    color[maze[x, y]],
-                    [x * tile_size, y * tile_size, tile_size, tile_size],
-                )
+        rgb = palette[maze]  # shape (W, H, 3)
+        src = pygame.surfarray.make_surface(rgb)
+        scaled = pygame.transform.scale(src, (display_w, display_h))
+        maze_surface.blit(scaled, (0, 0))
 
     def _draw_path(lines_per_color=10):
         pad = tile_size / 2
-        pad -= pad % 2  # fixes alignment for even/odd pixel padding
         points = tuple(
             (x * tile_size + pad, y * tile_size + pad)
             for x, y, in iter(lambda p=iter(path): tuple(next(p)), (0, 0))
         )
         path_surface.fill((0, 0, 0, 0))
         color_gen = rotate_color(0.02)
-        # current_color = next(color_gen)
         n_points = len(points)
-        if len(points) < 2:
+        if n_points < 2:
             return
 
+        width = max(1, int(tile_size))
         n_colors = n_points // lines_per_color
 
         for c in range(n_colors):
@@ -900,13 +909,13 @@ def pygame_display(
                 next(color_gen),
                 False,
                 points[i : i + lines_per_color + 1],
-                tile_size,
+                width,
             )
 
         if n_points % lines_per_color > 1:
             i = n_colors * lines_per_color
             pygame.draw.lines(
-                path_surface, next(color_gen), False, points[i:], tile_size
+                path_surface, next(color_gen), False, points[i:], width
             )
 
     def _draw_info():
